@@ -266,6 +266,52 @@ triplets whose targets and prompts match the evaluation configs above. Build it 
 (`configs/diode_depth.yaml`) and RINO-style pose estimation (`configs/coco_pose_estimation.yaml`).
 Full guide, options and known issues: [`finetune_data/README.md`](finetune_data/README.md).
 
+## Direction 1 & Direction 2 Results (Unified Diffusion Decoder)
+
+Trained on the complete canonical multi-task store (21,845 `(image, task)` training pairs across NYUv2, Virtual KITTI 2, Hypersim `[normals, depth, segmentation]`, and COCO pose) with exact 25%-per-task balanced gradient accumulation (`micro_batch_size=6`, 8,000 steps, cosine LR, 20 DDIM inference steps on 1× RTX A6000):
+
+- **Direction 1 (no distillation, `best @ 6k`):** Frozen DINOv2 ViT-S/14 + frozen Flan-T5-base → fine-tuned SD2 UNet (~0.9B active params, ~1.15 s/image).
+- **Direction 2 (feature distillation, `best @ 7k`, teacher-free inference):** Distills a frozen DINOv2 ViT-L/14 teacher (training-only) into DINOv2 ViT-S/14 (last 4 blocks unfrozen) + MLP projector $P$ ($384 \to 1024 \to 1024$) with $\mathcal{L} = \mathcal{L}_{\text{diff}} + \mathcal{L}_{\text{distill}}$. Inference drops the teacher completely (~1.03 s/image, **24× faster** than 40-step bf16 Qwen-Image 2.1 at 25.09 s/image).
+- **FID:** N/A (not measured — D1/D2 are dense prediction decoders trained on vision tasks only, without general text-to-image generation).
+
+### Depth (disparity-space alignment, 20 DDIM steps)
+
+| Benchmark | Split (N) | Zero-Shot Qwen-Image 2.1 | Direction 1 (`best @ 6k`) | Direction 2 (`best @ 7k`) |
+| --- | --- | ---: | ---: | ---: |
+| NYUv2 (raw sensor) | Test (654) | 0.0845 AbsRel / 0.922 $\delta_1$ | 0.0660 AbsRel / 0.9523 $\delta_1$ | **0.0631 AbsRel / 0.9561 $\delta_1$** |
+| NYUv2 (canonical) | Test (654) | – | 0.0738 AbsRel / 0.9386 $\delta_1$ | **0.0708 AbsRel / 0.9425 $\delta_1$** |
+| Virtual KITTI 2 | Scene02 (282) | 0.281 AbsRel / 0.470 $\delta_1$ | 0.1318 AbsRel / **0.8345 $\delta_1$** | **0.1297 AbsRel** / 0.8307 $\delta_1$ |
+| DIODE (OOD) | Val (771) | – | 0.2271 AbsRel / 0.7178 $\delta_1$ | **0.2243 AbsRel / 0.7232 $\delta_1$** |
+
+### Semantic segmentation (all classes prompted, mIoU ↑ / refined mIoU ↑)
+
+| Benchmark | Split (N) | Zero-Shot Qwen-Image 2.1 | Direction 1 (`best @ 6k`) | Direction 2 (`best @ 7k`) |
+| --- | --- | ---: | ---: | ---: |
+| NYUv2-40 | Test (654) | 7.2% mIoU | 32.15% / 33.91% (64.09% aAcc) | **33.67% / 35.61% (64.69% aAcc)** |
+| Virtual KITTI 2 (10 cls) | Scene02 (282) | **48.4% mIoU** | 44.36% / **46.45%** (77.12% aAcc) | **44.38%** / 46.25% (**77.70% aAcc**) |
+| Cityscapes-19 (OOD) | Val (500) | **30.5% mIoU** | 19.97% / 19.98% (67.42% aAcc) | **22.14% / 22.17% (71.26% aAcc)** |
+
+### Surface normals (OOD test sets, `rgb_to_gt: ["-r", "+g", "+b"]`)
+
+| Dataset (N) | Model | Mean° ↓ | Median° ↓ | < 11.25° ↑ | < 22.5° ↑ | < 30° ↑ |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| NYUv2 (654) | Zero-Shot Qwen-Image 2.1 | **19.07** | **11.66** | **50.74** | **74.77** | **81.52** |
+| | Direction 1 (`best @ 6k`) | 22.34 | 12.86 | 47.60 | 68.60 | 75.55 |
+| | Direction 2 (`best @ 7k`) | 22.36 | 12.95 | 47.58 | 68.19 | 75.23 |
+| iBims-1 (100) | Zero-Shot Qwen-Image 2.1 | **18.80** | **9.98** | **58.11** | **79.17** | **83.16** |
+| | Direction 1 (`best @ 6k`) | 23.52 | 11.11 | 54.69 | 71.01 | 75.26 |
+| | Direction 2 (`best @ 7k`) | 23.30 | 10.93 | 54.98 | 70.57 | 75.11 |
+| DIODE-indoor (325) | Zero-Shot Qwen-Image 2.1 | **18.14** | **14.01** | **41.68** | **80.48** | **88.25** |
+| | Direction 1 (`best @ 6k`) | 21.98 | 15.02 | 34.89 | 71.43 | 81.54 |
+| | Direction 2 (`best @ 7k`) | 21.56 | 14.51 | 36.97 | 72.93 | 81.64 |
+
+### Human pose estimation (COCO `val2017`, RINO protocol, `sample_stride: 3`, N = 1,021)
+
+| Model | `colour_pck10` ↑ | `colour_pck20` ↑ | `colour_oks` ↑ | `rino_pck10` ↑ | `rino_pa_pck10` ↑ | `rino_oks` ↑ |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Direction 1 (`best @ 6k`) | 0.4062 | **0.5251** | 0.2844 | **0.3809** | **0.4217** | **0.2254** |
+| Direction 2 (`best @ 7k`) | **0.4242** | 0.5170 | **0.3115** | 0.3603 | 0.3978 | 0.2193 |
+
 ## Tests
 
 ```bash
