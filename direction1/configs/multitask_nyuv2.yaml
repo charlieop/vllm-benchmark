@@ -1,0 +1,50 @@
+# Direction 1, multi-task on NYUv2: depth + NYUv2-40 segmentation, one decoder, one diffusion loss.
+# Default = "uniform in batch" ablation. For the "sequential" ablation see scripts/queue_multitask.sh.
+data:
+  root: /mnt/HDD14TB/ahmadanis/dl_project/data/nyuv2   # dense_*.png (depth) + seg40_*.png (segmentation)
+  val_frac: 0.1
+  seed: 0
+  depth_scale: 1000.0
+  crop: [40, 472, 40, 608]
+
+model:
+  diffusion: sd2-community/stable-diffusion-2
+  vision: facebook/dinov2-small
+  text: google/flan-t5-base
+  task_prompts:               # T5 prompt per task
+    depth: "depth"
+    segmentation: "segment"
+  spatial_channels: 16
+  dino_tokens_in_xattn: true
+  dino_scale: 1.0
+  weight_dtype: bf16
+  multires_levels: 6
+  multires_discount: 0.6
+
+train:
+  output_dir: /mnt/HDD14TB/ahmadanis/dl_project/runs/d1_mt_uniform
+  tasks: [depth, segmentation]  # batch_size / len(tasks) samples of each task per batch
+  init_checkpoint: null         # sequential stage 2: path to the depth-only checkpoint
+  eval_at_start: false
+  batch_size: 22                # 11 depth + 11 segmentation; same 43.4 GB as the depth run
+  max_steps: 8000               # = 4000 steps x 22 samples per task, matching the depth-only run
+  lr_unet: 3.0e-5
+  lr_adapters: 1.0e-4
+  weight_decay: 0.01
+  lr_schedule: cosine
+  warmup_steps: 200
+  max_grad_norm: 1.0
+  multires_noise: true
+  gradient_checkpointing: false
+  num_workers: 8
+  log_every: 20
+  eval_every: 500
+  save_every: 1000
+  seed: 0
+
+eval:
+  tasks: [depth, segmentation]  # always score both, to measure forgetting / interference
+  steps: 20
+  batch_size: 8
+  val_limit: null               # all ~85 held-out val images
+  test_limit: null              # all 654 test images (set small only for smoke tests)
