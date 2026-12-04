@@ -1,0 +1,75 @@
+# Direction 1 on the complete canonical multi-task dataset:
+#   4 tasks:   depth, segmentation, normals, pose
+#   4 sources: nyuv2, vkitti2, hypersim (normals + depth + nyu40 seg), coco_pose
+#   ~21,845 (image, task) training pairs; exact 25% gradient weight per task on every step.
+
+data:
+  vbench_root: ..
+  store_root: ../data/finetune_canonical
+  raw_root: ../raw
+  hflip_tasks: [depth, segmentation]  # never flip normals (invalid/x-sign) or pose (L/R colours)
+  size:
+    max_size: [1024, 1024]
+    max_area: 307200          # nyuv2 -> 640x480, hypersim -> 640x480, vkitti2 -> 992x288
+    size_multiple: 32
+  sources:
+    nyuv2:    {enabled: true, weight: 1.0}
+    vkitti2:  {enabled: true, weight: 1.0}
+    hypersim: {enabled: true, weight: 1.0, tasks: [normals, depth, segmentation]}
+    coco_pose: {enabled: true, weight: 1.0}
+  tasks:
+    depth:
+      enabled: true
+      encoding: disparity     # matches VisionBench nyuv2_depth evaluator (near = white)
+      percentiles: [1.0, 99.0]
+    segmentation:
+      enabled: true
+      colour_format: name
+    normals:
+      enabled: true
+    pose:
+      enabled: true
+      canvas: [512, 768]      # exact RINO canvas so joint_radius=6, bone_width=2 decode 1-to-1
+      joint_radius: 6
+      bone_width: 2
+
+model:
+  diffusion: sd2-community/stable-diffusion-2
+  vision: facebook/dinov2-small
+  text: google/flan-t5-base
+  spatial_channels: 16
+  dino_tokens_in_xattn: true
+  dino_scale: 1.0
+  weight_dtype: bf16
+  multires_levels: 6
+  multires_discount: 0.6
+
+train:
+  output_dir: ../runs/d1_canonical_all
+  tasks: [depth, segmentation, normals, pose]
+  micro_batch_size: 6         # 4 tasks x 6 = 24 effective batch size per optimizer step (~27.8 GB VRAM, 3.15 s/step)
+  max_steps: 8000             # 192,000 samples (48,000 per task, ~7.5 h on RTX A6000)
+  lr_unet: 3.0e-5
+  lr_adapters: 1.0e-4
+  weight_decay: 0.01
+  lr_schedule: cosine
+  warmup_steps: 300
+  max_grad_norm: 1.0
+  multires_noise: true
+  gradient_checkpointing: false
+  num_workers: 6
+  log_every: 20
+  eval_every: 1000
+  save_every: 1000
+  eval_at_start: false
+  seed: 0
+
+eval:
+  steps: 20
+  ensemble: 1
+  batch_size: 8
+  val_limit_per_bucket: 40    # up to 40 images per (task, source) bucket during training val
+  num_visuals: 4
+  test_steps: 20
+  test_ensemble: 1
+  run_final_test: true

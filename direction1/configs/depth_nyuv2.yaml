@@ -1,0 +1,46 @@
+# Direction 1, depth only: NYUv2 labeled train (795, minus held-out val scenes) -> Eigen test (654).
+data:
+  root: /mnt/HDD14TB/ahmadanis/dl_project/data/nyuv2   # scripts/prepare_nyuv2.sh
+  val_frac: 0.1          # fraction of train *scenes* held out for checkpoint selection
+  seed: 0
+  depth_scale: 1000.0    # PNG uint16 millimetres -> metres
+  crop: [40, 472, 40, 608]  # top, bottom, left, right: 432x568, drops the no-depth border, contains the Eigen crop
+
+model:
+  diffusion: sd2-community/stable-diffusion-2   # mirror of stabilityai/stable-diffusion-2 (768-v), v-prediction
+  vision: facebook/dinov2-small                 # ViT-S/14, frozen
+  text: google/flan-t5-base                     # frozen; run once, only z_t is kept
+  task_prompts:
+    depth: "depth"
+  spatial_channels: 16        # projected DINOv2 channels concatenated to the UNet input
+  dino_tokens_in_xattn: true  # DINOv2 tokens also join T5 tokens as cross-attention context
+  dino_scale: 1.0             # 432x568 -> 434x574 -> 31x41 patches
+  weight_dtype: bf16          # frozen VAE / DINOv2 and autocast dtype
+  multires_levels: 6
+  multires_discount: 0.6
+
+train:
+  output_dir: /mnt/HDD14TB/ahmadanis/dl_project/runs/d1_depth_nyuv2
+  batch_size: 22              # measured: 43.4 GB peak on A6000 at 432x568 without grad checkpointing
+  grad_accum: 1               # effective batch 22
+  max_steps: 4000             # optimizer steps (32/epoch -> ~125 epochs over 710 images), ~1.8 s/step
+  lr_unet: 3.0e-5
+  lr_adapters: 1.0e-4
+  weight_decay: 0.01
+  lr_schedule: cosine
+  warmup_steps: 200
+  max_grad_norm: 1.0
+  multires_noise: true
+  gradient_checkpointing: false   # on: bs 36 fits in 44 GB, same s/sample
+  use_8bit_adam: false        # true saves ~5 GB of optimizer state
+  num_workers: 4
+  log_every: 20
+  eval_every: 500
+  save_every: 1000
+  seed: 0
+
+eval:
+  steps: 20                   # DDIM, trailing spacing
+  ensemble: 1                 # evaluate.py can raise this (Marigold uses 10)
+  batch_size: 8
+  val_limit: null             # all held-out val images (~80)

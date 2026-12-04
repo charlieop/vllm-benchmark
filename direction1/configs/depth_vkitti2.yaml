@@ -1,0 +1,50 @@
+# Direction 1 on Virtual KITTI 2 (synthetic, outdoor driving), Camera_0, all 10 variations.
+# Trained without any NYU data -> evaluate zero-shot (evaluate_zeroshot.py) like Marigold / Qwen.
+data:
+  root: /mnt/HDD14TB/ahmadanis/dl_project/data/vkitti2
+  val_scenes: [Scene20]       # whole scene held out (variations are near-duplicates)
+  cameras: [Camera_0]         # Camera_1 is the stereo partner: near-duplicate frames
+  train_crop: [368, 736]      # random crop of 375x1242 (divisible by 8), also augments
+  eval_crop: [368, 1240]      # centre crop, nearly the full frame
+  max_depth: 80.0             # metres; sky (655.35 m) saturates the target, is invalid for scoring
+  depth_scale: 100.0          # PNG uint16 centimetres -> metres
+  val_stride: 10              # every 10th held-out frame
+
+model:
+  diffusion: sd2-community/stable-diffusion-2
+  vision: facebook/dinov2-small
+  text: google/flan-t5-base
+  task_prompts:
+    depth: "depth"
+  spatial_channels: 16
+  dino_tokens_in_xattn: true
+  dino_scale: 1.0             # 368x736 -> 364x742 -> 26x53 patches
+  weight_dtype: bf16
+  multires_levels: 6
+  multires_discount: 0.6
+
+train:
+  output_dir: /mnt/HDD14TB/ahmadanis/dl_project/runs/d1_depth_vkitti2
+  batch_size: 20              # measured: 43.2 GB peak at 368x736 without grad checkpointing
+  grad_accum: 1
+  max_steps: 5000             # ~8.5k train frames -> ~12 epochs (Marigold-like regime, not 125 epochs)
+  lr_unet: 3.0e-5
+  lr_adapters: 1.0e-4
+  weight_decay: 0.01
+  lr_schedule: cosine
+  warmup_steps: 200
+  max_grad_norm: 1.0
+  multires_noise: true
+  gradient_checkpointing: false
+  use_8bit_adam: false
+  num_workers: 8
+  log_every: 20
+  eval_every: 500
+  save_every: 1000
+  seed: 0
+
+eval:
+  steps: 20
+  ensemble: 1
+  batch_size: 8
+  val_limit: 200

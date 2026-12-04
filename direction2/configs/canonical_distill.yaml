@@ -1,0 +1,86 @@
+# Direction 2 on the complete canonical multi-task dataset (main run):
+#   DINOv2 ViT-L/14 (frozen teacher, train only) -> DINOv2 ViT-S/14 (last 4 blocks unfrozen) + MLP projector P(384->1024->1024)
+#   L = L_diff + λ · L_distill  (λ = 1.0)
+#   Exact apples-to-apples match with direction1/configs/canonical_all.yaml (same 21,845 pairs, buckets, LR, steps, seed).
+
+data:
+  vbench_root: ..
+  store_root: ../data/finetune_canonical
+  raw_root: ../raw
+  hflip_tasks: [depth, segmentation]  # never flip normals or pose
+  size:
+    max_size: [1024, 1024]
+    max_area: 307200          # nyuv2 -> 640x480, hypersim -> 640x480, vkitti2 -> 992x288
+    size_multiple: 32
+  sources:
+    nyuv2:    {enabled: true, weight: 1.0}
+    vkitti2:  {enabled: true, weight: 1.0}
+    hypersim: {enabled: true, weight: 1.0, tasks: [normals, depth, segmentation]}
+    coco_pose: {enabled: true, weight: 1.0}
+  tasks:
+    depth:
+      enabled: true
+      encoding: disparity
+      percentiles: [1.0, 99.0]
+    segmentation:
+      enabled: true
+      colour_format: name
+    normals:
+      enabled: true
+    pose:
+      enabled: true
+      canvas: [512, 768]
+      joint_radius: 6
+      bone_width: 2
+
+model:
+  diffusion: sd2-community/stable-diffusion-2
+  text: google/flan-t5-base
+  # --- distillation
+  student: facebook/dinov2-small    # ViT-S/14 (384-d, 22M)
+  teacher: facebook/dinov2-large    # ViT-L/14 (1024-d, 304M); training only
+  teacher_dim: 1024
+  student_trainable_blocks: 4       # unfreeze last 4 of 12 ViT-S/14 blocks + layernorm so L_distill trains student
+  projector_hidden: 1024            # P(·): Linear(384,1024) -> GELU -> Linear(1024,1024)
+  projector_blocks: 0               # pure MLP projector
+  distill_weight: 1.0               # λ in L = L_diff + λ L_distill
+  distill_cls: true
+  # --- decoder conditioning (identical to Direction 1, fed with P(f_s(x)))
+  spatial_channels: 16
+  dino_tokens_in_xattn: true
+  dino_scale: 1.0
+  weight_dtype: bf16
+  multires_levels: 6
+  multires_discount: 0.6
+
+train:
+  output_dir: ../runs/d2_canonical_distill
+  tasks: [depth, segmentation, normals, pose]
+  micro_batch_size: 6         # 4 tasks x 6 = 24 effective batch size per optimizer step (matches D1)
+  max_steps: 8000             # 192,000 samples (48,000 per task, matches D1)
+  lr_unet: 3.0e-5
+  lr_adapters: 1.0e-4         # projector P + spatial/visual/task adapters
+  lr_student: 1.0e-5          # gentle LR for unfrozen ViT-S/14 blocks
+  weight_decay: 0.01
+  lr_schedule: cosine
+  warmup_steps: 300
+  max_grad_norm: 1.0
+  multires_noise: true
+  gradient_checkpointing: false
+  use_8bit_adam: false
+  num_workers: 6
+  log_every: 20
+  eval_every: 1000
+  save_every: 1000
+  eval_at_start: false
+  seed: 0
+
+eval:
+  steps: 20
+  ensemble: 1
+  batch_size: 8
+  val_limit_per_bucket: 40
+  num_visuals: 4
+  test_steps: 20
+  test_ensemble: 1
+  run_final_test: true

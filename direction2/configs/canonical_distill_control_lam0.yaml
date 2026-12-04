@@ -1,0 +1,73 @@
+# Direction 2 control ablation (λ = 0): same unfrozen student (last 4 blocks) + MLP projector capacity,
+# without teacher distillation loss (isolates the exact gain of L_distill).
+# Teacher is automatically skipped when distill_weight == 0.0.
+
+data:
+  vbench_root: ..
+  store_root: ../data/finetune_canonical
+  raw_root: ../raw
+  hflip_tasks: [depth, segmentation]
+  size:
+    max_size: [1024, 1024]
+    max_area: 307200
+    size_multiple: 32
+  sources:
+    nyuv2:    {enabled: true, weight: 1.0}
+    vkitti2:  {enabled: true, weight: 1.0}
+    hypersim: {enabled: true, weight: 1.0, tasks: [normals, depth, segmentation]}
+    coco_pose: {enabled: true, weight: 1.0}
+  tasks:
+    depth:        {enabled: true, encoding: disparity, percentiles: [1.0, 99.0]}
+    segmentation: {enabled: true, colour_format: name}
+    normals:      {enabled: true}
+    pose:         {enabled: true, canvas: [512, 768], joint_radius: 6, bone_width: 2}
+
+model:
+  diffusion: sd2-community/stable-diffusion-2
+  text: google/flan-t5-base
+  student: facebook/dinov2-small
+  teacher: facebook/dinov2-large
+  teacher_dim: 1024
+  student_trainable_blocks: 4       # matches canonical_distill.yaml
+  projector_hidden: 1024
+  projector_blocks: 0
+  distill_weight: 0.0               # λ = 0 control (no distillation loss)
+  distill_cls: true
+  spatial_channels: 16
+  dino_tokens_in_xattn: true
+  dino_scale: 1.0
+  weight_dtype: bf16
+  multires_levels: 6
+  multires_discount: 0.6
+
+train:
+  output_dir: ../runs/d2_canonical_control_lam0
+  tasks: [depth, segmentation, normals, pose]
+  micro_batch_size: 6
+  max_steps: 8000
+  lr_unet: 3.0e-5
+  lr_adapters: 1.0e-4
+  lr_student: 1.0e-5
+  weight_decay: 0.01
+  lr_schedule: cosine
+  warmup_steps: 300
+  max_grad_norm: 1.0
+  multires_noise: true
+  gradient_checkpointing: false
+  use_8bit_adam: false
+  num_workers: 6
+  log_every: 20
+  eval_every: 1000
+  save_every: 1000
+  eval_at_start: false
+  seed: 0
+
+eval:
+  steps: 20
+  ensemble: 1
+  batch_size: 8
+  val_limit_per_bucket: 40
+  num_visuals: 4
+  test_steps: 20
+  test_ensemble: 1
+  run_final_test: true

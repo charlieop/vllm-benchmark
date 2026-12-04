@@ -1,0 +1,55 @@
+# Direction 2, depth only: Direction 1 + feature distillation from DINOv2 ViT-L/14 into P(f_s(x)).
+# Everything not under "distillation" matches configs/depth_nyuv2.yaml in Direction 1 so runs are comparable.
+data:
+  root: /mnt/HDD14TB/ahmadanis/dl_project/data/nyuv2
+  val_frac: 0.1
+  seed: 0
+  depth_scale: 1000.0
+
+model:
+  diffusion: sd2-community/stable-diffusion-2
+  text: google/flan-t5-base
+  task_prompts:
+    depth: "depth"
+  # --- distillation
+  student: facebook/dinov2-small    # ViT-S/14, 384-d, f_s(x)
+  teacher: facebook/dinov2-large    # ViT-L/14, 1024-d, f_T(x); training only
+  student_trainable_blocks: 0       # 0 = frozen student as in the figure; N > 0 fine-tunes the last N blocks
+  projector_hidden: 1024            # P(·) = Linear 384→1024, GELU, Linear 1024→1024
+  projector_blocks: 0               # extra transformer blocks in P(·) (adds spatial context, ~12.6M params each)
+  distill_weight: 1.0               # λ in L = L_diff + λ L_distill
+  distill_cls: true                 # include the CLS token in L_distill
+  # --- decoder conditioning (same as Direction 1, but fed with P(f_s(x)))
+  spatial_channels: 16
+  dino_tokens_in_xattn: true
+  dino_scale: 1.0                   # 480x640 -> 476x644 -> 34x46 patches for both teacher and student
+  weight_dtype: bf16
+  multires_levels: 6
+  multires_discount: 0.6
+
+train:
+  output_dir: /mnt/HDD14TB/ahmadanis/dl_project/runs/d2_distill_depth_nyuv2
+  batch_size: 16              # not yet measured; Direction 1 used 18 (43.9 GB), the teacher adds ~1–2 GB
+  grad_accum: 1
+  max_steps: 5000
+  lr_unet: 3.0e-5
+  lr_adapters: 1.0e-4         # projector + decoder adapters
+  lr_student: 1.0e-5          # only used when student_trainable_blocks > 0
+  weight_decay: 0.01
+  lr_schedule: cosine
+  warmup_steps: 200
+  max_grad_norm: 1.0
+  multires_noise: true
+  gradient_checkpointing: false
+  use_8bit_adam: false
+  num_workers: 4
+  log_every: 20
+  eval_every: 500
+  save_every: 1000
+  seed: 0
+
+eval:
+  steps: 20
+  ensemble: 1
+  batch_size: 8
+  val_limit: null

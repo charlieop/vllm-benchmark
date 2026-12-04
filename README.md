@@ -270,8 +270,8 @@ Full guide, options and known issues: [`finetune_data/README.md`](finetune_data/
 
 Trained on the complete canonical multi-task store (21,845 `(image, task)` training pairs across NYUv2, Virtual KITTI 2, Hypersim `[normals, depth, segmentation]`, and COCO pose) with exact 25%-per-task balanced gradient accumulation (`micro_batch_size=6`, 8,000 steps, cosine LR, 20 DDIM inference steps on 1× RTX A6000):
 
-- **Direction 1 (no distillation, `best @ 6k`):** Frozen DINOv2 ViT-S/14 + frozen Flan-T5-base → fine-tuned SD2 UNet (~0.9B active params, ~1.15 s/image).
-- **Direction 2 (feature distillation, `best @ 7k`, teacher-free inference):** Distills a frozen DINOv2 ViT-L/14 teacher (training-only) into DINOv2 ViT-S/14 (last 4 blocks unfrozen) + MLP projector $P$ ($384 \to 1024 \to 1024$) with $\mathcal{L} = \mathcal{L}_{\text{diff}} + \mathcal{L}_{\text{distill}}$. Inference drops the teacher completely (~1.03 s/image, **24× faster** than 40-step bf16 Qwen-Image 2.1 at 25.09 s/image).
+- **Direction 1 ([`direction1/`](direction1/), no distillation, `best @ 6k`):** Frozen DINOv2 ViT-S/14 + frozen Flan-T5-base → fine-tuned SD2 UNet (~0.9B active params, ~1.15 s/image). Run via `cd direction1 && PYTHONPATH=.:.. uv run python train_canonical.py --config configs/canonical_all.yaml`.
+- **Direction 2 ([`direction2/`](direction2/), feature distillation, `best @ 7k`, teacher-free inference):** Distills a frozen DINOv2 ViT-L/14 teacher (training-only) into DINOv2 ViT-S/14 (last 4 blocks unfrozen) + MLP projector $P$ ($384 \to 1024 \to 1024$) with $\mathcal{L} = \mathcal{L}_{\text{diff}} + \mathcal{L}_{\text{distill}}$. Inference drops the teacher completely (~1.03 s/image, **24× faster** than 40-step bf16 Qwen-Image 2.1 at 25.09 s/image). Run via `cd direction2 && PYTHONPATH=.:.. uv run python train_canonical.py --config configs/canonical_distill.yaml`.
 - **FID:** N/A (not measured — D1/D2 are dense prediction decoders trained on vision tasks only, without general text-to-image generation).
 
 ### Depth (disparity-space alignment, 20 DDIM steps)
